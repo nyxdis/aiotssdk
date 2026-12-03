@@ -109,12 +109,20 @@ standby; `power.standby.state` event fires immediately). `playback.seek` and
 `allowed_actions` does not offer seeking (AirPlay). Every `X.set` of a property
 above accepted the current value (no event is sent when nothing changes).
 
+`playback.source.start.uri` takes one positional object `{uri, startPosition}`;
+without `startPosition` it fails with `wamp.error.invalid_argument`. It works
+from standby (the device wakes up, `playback.source` becomes `Uri`; an MP3 file
+ends in `Paused`). `ux.bluetooth.enable_discoverability` and
+`ux.bluetooth.disable_discoverability` toggle `connectivity.bluetooth.discoverable`
+(event on change). `system.update.check` returns `[null]`; with no update
+available `system.update.state` stays `Idle` and no event is sent.
+
 Not yet verified:
 
 - Playback: `playback.pause`, `playback.resume`, `playback.next`,
   `playback.previous`, `playback.seek` (int), `playback.seek_relative` (int).
 - Sources: `playback.source.start.aux`, `.optical` (no args?),
-  `.uri` `{uri, startPosition}`, `.tunein` `{guideId, containerId, startPosition}`,
+  `.tunein` `{guideId, containerId, startPosition}`,
   `.mymusic` `{path, startTrack, startPosition}`; Bluetooth context `{deviceId}`;
   Spotify context `{contextUri, trackUri, shuffleMode, repeatMode, startPosition}`.
 - Presets: `playback.presets.start` `{id, resume}`, `playback.presets.add`,
