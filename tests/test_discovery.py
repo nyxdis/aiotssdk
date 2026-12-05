@@ -101,6 +101,11 @@ async def test_no_answer(responder: tuple[Responder, int]) -> None:
         await get_device_info("127.0.0.1", port=port, timeout=0.2)
 
 
+async def test_unresolvable_host_raises_connection_error() -> None:
+    with pytest.raises(TssdkConnectionError, match="No discovery answer"):
+        await get_device_info("no-such-speaker.invalid", timeout=0.2)
+
+
 async def test_broadcast_collects_until_timeout(
     monkeypatch: pytest.MonkeyPatch, responder: tuple[Responder, int]
 ) -> None:

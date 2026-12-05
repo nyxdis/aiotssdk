@@ -53,14 +53,26 @@ async def discover(
     otherwise broadcast and collect every answer until ``timeout``.
     """
     loop = asyncio.get_running_loop()
-    transport, protocol = await loop.create_datagram_endpoint(
-        lambda: _DiscoveryProtocol(first_only=host is not None),
-        # Replies come from devices on the LAN, so listen on all interfaces.
-        local_addr=("0.0.0.0", 0),  # nosec B104
-        allow_broadcast=host is None,
-    )
+    if host is None:
+        transport, protocol = await loop.create_datagram_endpoint(
+            lambda: _DiscoveryProtocol(first_only=False),
+            # Replies come from devices on the LAN, so listen on all interfaces.
+            local_addr=("0.0.0.0", 0),  # nosec B104
+            allow_broadcast=True,
+        )
+    else:
+        try:
+            transport, protocol = await loop.create_datagram_endpoint(
+                lambda: _DiscoveryProtocol(first_only=True), remote_addr=(host, port)
+            )
+        except OSError as err:
+            _LOGGER.debug("Cannot reach %s: %s", host, err)
+            return []
     try:
-        transport.sendto(REQUEST, (host or BROADCAST, port))
+        if host is None:
+            transport.sendto(REQUEST, (BROADCAST, port))
+        else:
+            transport.sendto(REQUEST)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(asyncio.shield(protocol.done), timeout)
     finally:
