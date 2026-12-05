@@ -87,7 +87,11 @@ class TssdkClient:
 
     async def __aenter__(self) -> Self:
         """Connect and return the client."""
-        await self.connect()
+        try:
+            await self.connect()
+        except BaseException:
+            await self.close()
+            raise
         return self
 
     async def __aexit__(
@@ -128,35 +132,35 @@ class TssdkClient:
     async def connect(self) -> None:
         """Open the WebSocket, join the realm and renew all subscriptions.
 
-        Does nothing when already connected.
+        When already connected, only subscriptions that are missing are renewed.
         """
         async with self._connect_lock:
-            if self.connected:
-                return
-            if self._session is None:
-                self._session = aiohttp.ClientSession()
-            try:
-                ws = await self._session.ws_connect(
-                    self.url,
-                    protocols=(SUBPROTOCOL,),
-                    heartbeat=None,
-                    timeout=aiohttp.ClientWSTimeout(ws_close=self._timeout),
+            if not self.connected:
+                if self._session is None:
+                    self._session = aiohttp.ClientSession()
+                try:
+                    async with asyncio.timeout(self._timeout):
+                        ws = await self._session.ws_connect(
+                            self.url,
+                            protocols=(SUBPROTOCOL,),
+                            heartbeat=None,
+                            timeout=aiohttp.ClientWSTimeout(ws_close=self._timeout),
+                        )
+                except (aiohttp.ClientError, OSError, TimeoutError) as err:
+                    raise TssdkConnectionError(
+                        f"Cannot connect to {self.url}: {str(err) or 'timed out'}"
+                    ) from err
+                try:
+                    session_id = await self._join(ws)
+                except BaseException:
+                    await ws.close()
+                    raise
+                self._ws = ws
+                self._session_id = session_id
+                self._reader = asyncio.create_task(
+                    self._read(ws), name=f"aiotssdk {self.host}"
                 )
-            except (aiohttp.ClientError, OSError, TimeoutError) as err:
-                raise TssdkConnectionError(
-                    f"Cannot connect to {self.url}: {err}"
-                ) from err
-            try:
-                session_id = await self._join(ws)
-            except BaseException:
-                await ws.close()
-                raise
-            self._ws = ws
-            self._session_id = session_id
-            self._reader = asyncio.create_task(
-                self._read(ws), name=f"aiotssdk {self.host}"
-            )
-            topics = list(self._callbacks)
+            topics = [t for t in self._callbacks if t not in self._subscription_ids]
         for topic in topics:
             try:
                 await self._subscribe(topic)
@@ -173,11 +177,14 @@ class TssdkClient:
             raise TssdkConnectionError("No WELCOME from the device") from err
         if msg.type is not aiohttp.WSMsgType.TEXT:
             raise TssdkConnectionError(f"Session closed while joining: {msg.type.name}")
-        data = json.loads(msg.data)
-        if data[0] == WELCOME:
-            return int(data[1])
-        if data[0] == ABORT:
-            raise TssdkConnectionError(f"Device refused the session: {data[2]}")
+        try:
+            data = json.loads(msg.data)
+            if data[0] == WELCOME:
+                return int(data[1])
+            if data[0] == ABORT:
+                raise TssdkConnectionError(f"Device refused the session: {data[2]}")
+        except (ValueError, LookupError, TypeError) as err:
+            raise TssdkConnectionError(f"Invalid answer while joining: {err}") from err
         raise TssdkConnectionError(f"Unexpected message while joining: {data!r}")
 
     async def disconnect(self) -> None:
@@ -193,8 +200,7 @@ class TssdkClient:
                 await asyncio.shield(self._goodbye)
         await ws.close()
         if reader is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await reader
+            await reader
 
     async def close(self) -> None:
         """Disconnect and close the session if the client created it."""
@@ -286,7 +292,7 @@ class TssdkClient:
             async with asyncio.timeout(self._timeout):
                 return await future
         except TimeoutError as err:
-            raise TssdkConnectionError(f"No answer to {msg[0]} {msg[-1]!r}") from err
+            raise TssdkConnectionError(f"No answer to {msg[2:4]!r}") from err
         finally:
             self._pending.pop(request_id, None)
 
@@ -311,7 +317,7 @@ class TssdkClient:
             else:
                 if ws is not self._closing_ws:
                     error = TssdkConnectionError("Connection closed by the device")
-        except (aiohttp.ClientError, ValueError) as err:
+        except Exception as err:
             error = TssdkConnectionError(f"Connection lost: {err}")
         finally:
             self._connection_lost(error or TssdkConnectionError("Connection closed"))

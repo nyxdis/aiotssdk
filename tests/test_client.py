@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 from typing import Any
 
 from aiohttp.test_utils import TestServer, unused_port
@@ -102,8 +103,10 @@ async def test_unknown_error_uri(client: TssdkClient, device: FakeDevice) -> Non
 
 async def test_call_timeout(client: TssdkClient, device: FakeDevice) -> None:
     device.silent.add("slow")
-    with pytest.raises(TssdkConnectionError, match="No answer"):
-        await client.call("slow")
+    with pytest.raises(TssdkConnectionError, match="No answer") as info:
+        await client.call("slow", "secret-value")
+    assert "slow" in str(info.value)
+    assert "secret-value" not in str(info.value)
     # the connection is still usable afterwards
     assert await client.get("device.name") == "Teufel STEREO M 2"
 
@@ -222,6 +225,35 @@ async def test_renewal_failure_is_logged(
     assert "Could not renew subscription" in caplog.text
 
 
+async def test_connect_after_failed_renewal_renews_the_rest(
+    server: TestServer, device: FakeDevice
+) -> None:
+    tssdk = TssdkClient(server.host, port=server.port, timeout=0.3)
+    await tssdk.connect()
+    topics = ["audiocontrol.volume", "audiocontrol.mute", "device.name"]
+    for topic in topics:
+        await tssdk.subscribe(topic, lambda _: None)
+    await tssdk.disconnect()
+    device.subscriptions.clear()
+    route = device.route
+    dropped = False
+
+    async def drop_first_subscribe(data: list[Any]) -> list[Any] | None:
+        nonlocal dropped
+        if data[0] == 32 and not dropped:
+            dropped = True
+            return None
+        return await route(data)
+
+    device.route = drop_first_subscribe  # type: ignore[method-assign]
+    with pytest.raises(TssdkConnectionError):
+        await tssdk.connect()
+    device.route = route  # type: ignore[method-assign]
+    await tssdk.connect()
+    assert sorted(device.subscriptions.values()) == sorted(topics)
+    await tssdk.close()
+
+
 async def test_device_closes_connection(
     client: TssdkClient, device: FakeDevice
 ) -> None:
@@ -267,6 +299,21 @@ async def test_invalid_json_drops_connection(
     await wait_for(lambda: not client.connected)
 
 
+@pytest.mark.parametrize(
+    "frame",
+    ["{}", "[]", "[36]", "5", pytest.param("[" * 200000, id="deep-nesting")],
+)
+async def test_wrong_shaped_frame_drops_connection(
+    client: TssdkClient, device: FakeDevice, frame: str
+) -> None:
+    reasons: list[Exception | None] = []
+    client.add_disconnect_callback(reasons.append)
+    await device.sockets[0].send_str(frame)
+    await wait_for(lambda: not client.connected)
+    await wait_for(lambda: reasons)
+    assert isinstance(reasons[0], TssdkConnectionError)
+
+
 async def test_abort_on_join(server: TestServer, device: FakeDevice) -> None:
     device.welcome = [3, {}, "wamp.error.no_such_realm"]
     tssdk = TssdkClient(server.host, port=server.port, timeout=1.0)
@@ -297,6 +344,14 @@ async def test_no_welcome(server: TestServer, device: FakeDevice) -> None:
     await tssdk.close()
 
 
+async def test_malformed_welcome(server: TestServer, device: FakeDevice) -> None:
+    device.welcome = {"x": 1}  # type: ignore[assignment]
+    tssdk = TssdkClient(server.host, port=server.port, timeout=1.0)
+    with pytest.raises(TssdkConnectionError):
+        await tssdk.connect()
+    await tssdk.close()
+
+
 async def test_closed_while_joining(server: TestServer, device: FakeDevice) -> None:
     async def close(_: list[Any]) -> None:
         await device.sockets[-1].close()
@@ -313,6 +368,25 @@ async def test_unreachable() -> None:
     with pytest.raises(TssdkConnectionError, match="Cannot connect"):
         await tssdk.connect()
     await tssdk.close()
+
+
+async def test_connect_timeout_when_upgrade_never_answered() -> None:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        tssdk = TssdkClient("127.0.0.1", port=listener.getsockname()[1], timeout=0.3)
+        async with asyncio.timeout(2):
+            with pytest.raises(TssdkConnectionError, match="Cannot connect.*timed out"):
+                await tssdk.connect()
+        await tssdk.close()
+
+
+async def test_context_manager_failed_connect_closes_session() -> None:
+    tssdk = TssdkClient("127.0.0.1", port=unused_port(), timeout=1.0)
+    with pytest.raises(TssdkConnectionError):
+        async with tssdk:
+            pass  # pragma: no cover
+    assert tssdk._session is None  # noqa: SLF001
 
 
 async def test_context_manager(server: TestServer) -> None:
