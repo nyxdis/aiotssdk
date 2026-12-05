@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import socket
 from typing import Any
 
 from .exceptions import TssdkConnectionError
@@ -63,7 +64,9 @@ async def discover(
     else:
         try:
             transport, protocol = await loop.create_datagram_endpoint(
-                lambda: _DiscoveryProtocol(first_only=True), remote_addr=(host, port)
+                lambda: _DiscoveryProtocol(first_only=True),
+                remote_addr=(host, port),
+                family=socket.AF_INET,
             )
         except OSError as err:
             _LOGGER.debug("Cannot reach %s: %s", host, err)

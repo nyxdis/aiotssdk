@@ -103,8 +103,10 @@ async def test_unknown_error_uri(client: TssdkClient, device: FakeDevice) -> Non
 
 async def test_call_timeout(client: TssdkClient, device: FakeDevice) -> None:
     device.silent.add("slow")
-    with pytest.raises(TssdkConnectionError, match="No answer"):
-        await client.call("slow")
+    with pytest.raises(TssdkConnectionError, match="No answer") as info:
+        await client.call("slow", "secret-value")
+    assert "slow" in str(info.value)
+    assert "secret-value" not in str(info.value)
     # the connection is still usable afterwards
     assert await client.get("device.name") == "Teufel STEREO M 2"
 
@@ -297,7 +299,10 @@ async def test_invalid_json_drops_connection(
     await wait_for(lambda: not client.connected)
 
 
-@pytest.mark.parametrize("frame", ["{}", "[]", "[36]", "5"])
+@pytest.mark.parametrize(
+    "frame",
+    ["{}", "[]", "[36]", "5", pytest.param("[" * 200000, id="deep-nesting")],
+)
 async def test_wrong_shaped_frame_drops_connection(
     client: TssdkClient, device: FakeDevice, frame: str
 ) -> None:
@@ -371,7 +376,7 @@ async def test_connect_timeout_when_upgrade_never_answered() -> None:
         listener.listen(1)
         tssdk = TssdkClient("127.0.0.1", port=listener.getsockname()[1], timeout=0.3)
         async with asyncio.timeout(2):
-            with pytest.raises(TssdkConnectionError, match="Cannot connect"):
+            with pytest.raises(TssdkConnectionError, match="Cannot connect.*timed out"):
                 await tssdk.connect()
         await tssdk.close()
 

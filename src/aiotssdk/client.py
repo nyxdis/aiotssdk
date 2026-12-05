@@ -148,7 +148,7 @@ class TssdkClient:
                         )
                 except (aiohttp.ClientError, OSError, TimeoutError) as err:
                     raise TssdkConnectionError(
-                        f"Cannot connect to {self.url}: {err}"
+                        f"Cannot connect to {self.url}: {str(err) or 'timed out'}"
                     ) from err
                 try:
                     session_id = await self._join(ws)
@@ -292,7 +292,7 @@ class TssdkClient:
             async with asyncio.timeout(self._timeout):
                 return await future
         except TimeoutError as err:
-            raise TssdkConnectionError(f"No answer to {msg[2:]!r}") from err
+            raise TssdkConnectionError(f"No answer to {msg[2:4]!r}") from err
         finally:
             self._pending.pop(request_id, None)
 
@@ -317,7 +317,7 @@ class TssdkClient:
             else:
                 if ws is not self._closing_ws:
                     error = TssdkConnectionError("Connection closed by the device")
-        except (aiohttp.ClientError, LookupError, TypeError, ValueError) as err:
+        except Exception as err:
             error = TssdkConnectionError(f"Connection lost: {err}")
         finally:
             self._connection_lost(error or TssdkConnectionError("Connection closed"))
