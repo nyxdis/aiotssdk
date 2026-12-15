@@ -71,8 +71,8 @@ Verified = read on a STEREO M 2. Example values from that device.
 | playback.repeat_mode | `Off` / … | yes |
 | playback.shuffle_mode | `Off` / … | yes |
 | playback.history | list of `{id, context, metadata, …}`; topics `.added/.removed/.changed` | yes |
-| playback.presets | list of TssdkPreset `{id, name, source, context, metadata, timestamps{created, updated}}` | yes |
-| playback.presets.slots | list (3 on STEREO M 2) of preset id or null; topic `playback.presets.slots.changed` | yes |
+| playback.presets | list of TssdkPreset `{id, source, context, metadata, timestamps{created, updated}}`; no `name`, a TuneIn preset has `metadata.station` and `metadata.title`; a preset stored on button 1 has the id `button-0` | yes |
+| playback.presets.slots | list (3 on STEREO M 2) of TssdkPreset or null; topic `playback.presets.slots.changed` | yes |
 | spotify.active_device | bool | yes |
 | spotify.username | string | yes |
 | chromecast.version | string | yes |
@@ -117,22 +117,31 @@ ends in `Paused`). `ux.bluetooth.enable_discoverability` and
 (event on change). `system.update.check` returns `[null]`; with no update
 available `system.update.state` stays `Idle` and no event is sent.
 
+`playback.source.start.aux` and `playback.source.start.optical` take no
+arguments; `playback.source` follows at once, and the front LEDs show the new
+input (TuneIn -> Optical also stopped the radio). Both wake the device from
+standby. With `hmi.proximity_sensing` on, the LEDs only refresh when a hand
+comes near, so they can show the previous input until then.
+`playback.source.start.tunein` plays a station with
+`{guideId, startPosition}` (no `containerId`); a station that cannot be played
+fails with `de.teufel.error.unavailable`, and `playback.source` still becomes
+`TuneIn`. `playback.presets.start` with `{id, resume: false}` returns `[null]`
+and plays the preset (a TuneIn station, started from Optical).
+
 Not yet verified:
 
-- Playback: `playback.pause`, `playback.resume`, `playback.next`,
-  `playback.previous`, `playback.seek` (int), `playback.seek_relative` (int).
-- Sources: `playback.source.start.aux`, `.optical` (no args?),
-  `.tunein` `{guideId, containerId, startPosition}`,
+- Playback: `playback.seek` (int), `playback.seek_relative` (int) on a source
+  that allows seeking.
+- Sources: `containerId` of `playback.source.start.tunein`,
   `.mymusic` `{path, startTrack, startPosition}`; Bluetooth context `{deviceId}`;
   Spotify context `{contextUri, trackUri, shuffleMode, repeatMode, startPosition}`.
-- Presets: `playback.presets.start` `{id, resume}`, `playback.presets.add`,
+- Presets: `resume: true` of `playback.presets.start`, `playback.presets.add`,
   `playback.presets.add_current`, `playback.presets.slots.assign` `{slot, id}`,
   `playback.presets.get_transient` (`not_allowed` when idle), `playback.history.start`.
 - Bluetooth: `connectivity.bluetooth.connect`, `.disconnect`, `.devices.remove`,
-  `ux.bluetooth.connect`, `ux.bluetooth.enable_discoverability`,
-  `ux.bluetooth.disable_discoverability`.
+  `ux.bluetooth.connect`.
 - Volume via UI feedback path: `ux.audiocontrol.volume.set`, `ux.audiocontrol.volume.change`.
-- Update: `system.update.check`, `system.update.accept`.
+- Update: `system.update.accept`.
 - Chromecast: `chromecast.tos.accept`, `chromecast.user_setup.finalize`.
 - Pairing: `stereo_pairing.role.set` `{role, uid}`, `speaker_pairing.*` (other models).
 - Other: `hmi.identify_left`, `hmi.identify_right` (not registered on the M 2;
